@@ -1,0 +1,146 @@
+// ============================================================
+// Step 2: Solving the Cell Problems
+// ============================================================
+//
+// Mathematical Background:
+// ========================
+// In periodic homogenization, we have a PDE with rapidly
+// oscillating coefficients:
+//
+//   -div(a(x/eps) * grad(u_eps)) = f   in Omega
+//
+// where a(y) is Y-periodic (Y = [0,1]^2 is the unit cell).
+//
+// The homogenized (effective) equation is:
+//
+//   -div(A* grad(u_0)) = f   in Omega
+//
+// where A* is the constant homogenized matrix, determined
+// by solving CELL PROBLEMS on Y.
+//
+// Cell Problem (j = 1, 2):
+// ========================
+// Find chi_j : Y -> R, Y-periodic, such that:
+//
+//   -div_y( a(y) (grad_y(chi_j) + e_j) ) = 0   in Y
+//   chi_j is Y-periodic
+//   int_Y chi_j dy = 0   (normalization)
+//
+// where e_1 = (1,0) and e_2 = (0,1) are the standard basis.
+//
+// Weak Formulation:
+// =================
+// Find chi_j in H^1_per(Y) such that for all v in H^1_per(Y):
+//
+//   int_Y a(y) (grad(chi_j) + e_j) . grad(v) dy = 0
+//
+// which gives:
+//
+//   int_Y a(y) grad(chi_j) . grad(v) dy
+//       = - int_Y a(y) e_j . grad(v) dy
+//
+// ============================================================
+
+// --- Step 1: Build the mesh (same as step1_mesh.edp) ---
+real R = 0.3;
+real cx = 0.5, cy = 0.5;
+int nOuter = 40;
+int nCircle = 60;
+
+border bottom(t=0, 1)  { x = t;   y = 0;   label = 1; }
+border right(t=0, 1)   { x = 1;   y = t;   label = 2; }
+border top(t=1, 0)     { x = t;   y = 1;   label = 3; }
+border left(t=1, 0)    { x = 0;   y = t;   label = 4; }
+border circle(t=0, 2*pi) {
+    x = cx + R*cos(t);
+    y = cy + R*sin(t);
+    label = 5;
+}
+
+mesh Th = buildmesh(
+    bottom(nOuter) + right(nOuter) + top(nOuter) + left(nOuter)
+    + circle(-nCircle)
+);
+
+int regionMatrix = Th(0.1, 0.1).region;
+int regionInclusion = Th(cx, cy).region;
+
+// --- Step 2: Define the diffusion coefficient ---
+real aM = 1.0;    // Matrix diffusivity
+real aI = 10.0;   // Inclusion diffusivity
+
+fespace Vh0(Th, P0);
+Vh0 aCoeff = aM * (region == regionMatrix)
+           + aI * (region == regionInclusion);
+
+// --- Step 3: Finite element space with periodic BCs ---
+// Periodic boundary conditions: left <-> right, bottom <-> top
+// This enforces chi_j(0, y2) = chi_j(1, y2) and
+//                chi_j(y1, 0) = chi_j(y1, 1)
+
+fespace Vh(Th, P2, periodic=[[1, x], [3, x], [2, y], [4, y]]);
+// Explanation of periodic conditions:
+//   [1, x] <-> [3, x] : bottom matches top, parameterized by x
+//   [2, y] <-> [4, y] : right matches left, parameterized by y
+
+Vh chi1, chi2;  // Cell correctors
+Vh v;           // Test function
+
+// --- Step 4: Solve Cell Problem 1 (j=1, e_1 = (1,0)) ---
+// Bilinear form: int_Y a(y) grad(chi1) . grad(v) dy
+// Linear form:  -int_Y a(y) * (1, 0) . grad(v) dy
+//             = -int_Y a(y) * dv/dx dy
+
+cout << "============================================" << endl;
+cout << "  Step 2: Solving Cell Problems" << endl;
+cout << "============================================" << endl;
+
+cout << "Solving Cell Problem 1 (direction e_1)..." << endl;
+
+solve CellProblem1(chi1, v) =
+    int2d(Th)( aCoeff * (dx(chi1)*dx(v) + dy(chi1)*dy(v)) )
+  - int2d(Th)( -aCoeff * dx(v) )
+  + on(5);  // No constraint on the interface; natural BC
+
+// Note: The "on(5)" is not actually needed here since the
+// interface is internal. The periodic BCs handle the outer boundary.
+// Let's rewrite without it:
+
+solve CellPb1(chi1, v) =
+    int2d(Th)( aCoeff * (dx(chi1)*dx(v) + dy(chi1)*dy(v)) )
+  + int2d(Th)( aCoeff * dx(v) );
+
+// Normalize: subtract the mean so that int_Y chi1 = 0
+real meanChi1 = int2d(Th)(chi1) / int2d(Th)(1.0);
+chi1 = chi1 - meanChi1;
+
+cout << "  Done. Mean of chi1 = " << int2d(Th)(chi1) << endl;
+
+// --- Step 5: Solve Cell Problem 2 (j=2, e_2 = (0,1)) ---
+cout << "Solving Cell Problem 2 (direction e_2)..." << endl;
+
+solve CellPb2(chi2, v) =
+    int2d(Th)( aCoeff * (dx(chi2)*dx(v) + dy(chi2)*dy(v)) )
+  + int2d(Th)( aCoeff * dy(v) );
+
+// Normalize
+real meanChi2 = int2d(Th)(chi2) / int2d(Th)(1.0);
+chi2 = chi2 - meanChi2;
+
+cout << "  Done. Mean of chi2 = " << int2d(Th)(chi2) << endl;
+
+// --- Step 6: Visualize the cell correctors ---
+plot(chi1, fill=true, wait=true, value=true,
+     cmm="Cell corrector chi_1 (Step 2)");
+plot(chi2, fill=true, wait=true, value=true,
+     cmm="Cell corrector chi_2 (Step 2)");
+
+// Also plot the corrected gradients e_j + grad(chi_j)
+Vh0 flux1x = aCoeff * (1.0 + dx(chi1));
+Vh0 flux1y = aCoeff * dy(chi1);
+Vh0 flux2x = aCoeff * dx(chi2);
+Vh0 flux2y = aCoeff * (1.0 + dy(chi2));
+
+cout << "============================================" << endl;
+cout << "  Cell problems solved successfully." << endl;
+cout << "============================================" << endl;

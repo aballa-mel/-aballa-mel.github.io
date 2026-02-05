@@ -1,0 +1,242 @@
+// ============================================================
+// Complete Cell Problem Solver for Periodic Homogenization
+// ============================================================
+//
+// Author: Melvin Aballa Ojwok
+// Description:
+//   Solves the cell problems arising in the periodic
+//   homogenization of the diffusion equation:
+//
+//     -div(a(x/eps) grad u_eps) = f   in Omega
+//
+//   The microscale coefficient a(y) is Y-periodic with
+//   Y = [0,1]^2 containing a circular inclusion.
+//
+//   The code:
+//     1. Builds the unit cell mesh with inclusion
+//     2. Solves the two cell problems (j=1,2)
+//     3. Computes the homogenized coefficient matrix A*
+//     4. Performs a parameter study over inclusion radius
+//
+// Usage:
+//   FreeFem++ cell_problem_complete.edp
+//
+// ============================================================
+
+// =========================
+// SECTION 1: PARAMETERS
+// =========================
+
+real R = 0.3;              // Inclusion radius
+real cx = 0.5, cy = 0.5;  // Inclusion center
+real aM = 1.0;             // Diffusivity in matrix
+real aI = 10.0;            // Diffusivity in inclusion
+int nOuter = 40;           // Mesh points per outer edge
+int nCircle = 60;          // Mesh points on circle
+
+// =========================
+// SECTION 2: MESH GENERATION
+// =========================
+
+border bottom(t=0, 1)  { x = t;   y = 0;   label = 1; }
+border right(t=0, 1)   { x = 1;   y = t;   label = 2; }
+border top(t=1, 0)     { x = t;   y = 1;   label = 3; }
+border left(t=1, 0)    { x = 0;   y = t;   label = 4; }
+border circle(t=0, 2*pi) {
+    x = cx + R*cos(t);
+    y = cy + R*sin(t);
+    label = 5;
+}
+
+mesh Th = buildmesh(
+    bottom(nOuter) + right(nOuter) + top(nOuter) + left(nOuter)
+    + circle(-nCircle)
+);
+
+int regionMatrix = Th(0.1, 0.1).region;
+int regionInclusion = Th(cx, cy).region;
+
+cout << "============================================================" << endl;
+cout << "  Cell Problem Solver for Periodic Homogenization" << endl;
+cout << "============================================================" << endl;
+cout << "  Unit cell:   Y = [0,1]^2" << endl;
+cout << "  Inclusion:   disk of radius " << R << endl;
+cout << "  aM (matrix): " << aM << "  |  aI (inclusion): " << aI << endl;
+cout << "  Triangles:   " << Th.nt << "  |  Vertices: " << Th.nv << endl;
+cout << "============================================================" << endl;
+
+// =========================
+// SECTION 3: COEFFICIENT
+// =========================
+
+fespace Vh0(Th, P0);
+Vh0 aCoeff = aM * (region == regionMatrix)
+           + aI * (region == regionInclusion);
+
+// =========================
+// SECTION 4: FE SPACE WITH PERIODIC BCs
+// =========================
+
+// Periodic conditions:
+//   bottom (label=1) <-> top (label=3), matched by x-coordinate
+//   right  (label=2) <-> left (label=4), matched by y-coordinate
+
+fespace Vh(Th, P2, periodic=[[1, x], [3, x], [2, y], [4, y]]);
+Vh chi1, chi2, v;
+
+// =========================
+// SECTION 5: SOLVE CELL PROBLEMS
+// =========================
+
+// Cell Problem 1: find chi_1 in H^1_per(Y) s.t.
+//   int_Y a(y) grad(chi_1).grad(v) dy = -int_Y a(y) e_1.grad(v) dy
+//   for all v in H^1_per(Y)
+//
+// In FreeFEM syntax (moving RHS to the left):
+//   int_Y a * (dx(chi1)*dx(v) + dy(chi1)*dy(v)) + int_Y a * dx(v) = 0
+
+cout << endl << "Solving cell problem 1 (j=1, e_1=(1,0))..." << endl;
+
+solve CellPb1(chi1, v) =
+    int2d(Th)( aCoeff * (dx(chi1)*dx(v) + dy(chi1)*dy(v)) )
+  + int2d(Th)( aCoeff * dx(v) );
+
+// Normalize to zero mean
+real meanChi1 = int2d(Th)(chi1) / int2d(Th)(1.0);
+chi1 = chi1 - meanChi1;
+cout << "  Done. ||chi_1||_L2 = " << sqrt(int2d(Th)(chi1^2)) << endl;
+
+// Cell Problem 2: find chi_2 with e_2 = (0,1) on the RHS
+cout << "Solving cell problem 2 (j=2, e_2=(0,1))..." << endl;
+
+solve CellPb2(chi2, v) =
+    int2d(Th)( aCoeff * (dx(chi2)*dx(v) + dy(chi2)*dy(v)) )
+  + int2d(Th)( aCoeff * dy(v) );
+
+real meanChi2 = int2d(Th)(chi2) / int2d(Th)(1.0);
+chi2 = chi2 - meanChi2;
+cout << "  Done. ||chi_2||_L2 = " << sqrt(int2d(Th)(chi2^2)) << endl;
+
+// =========================
+// SECTION 6: HOMOGENIZED MATRIX
+// =========================
+
+real areaY = int2d(Th)(1.0);
+
+// A*_ij = (1/|Y|) int_Y a(y) (delta_ij + d(chi_j)/dy_i) dy
+real A11 = (1.0/areaY) * int2d(Th)( aCoeff * (1.0 + dx(chi1)) );
+real A12 = (1.0/areaY) * int2d(Th)( aCoeff * dx(chi2) );
+real A21 = (1.0/areaY) * int2d(Th)( aCoeff * dy(chi1) );
+real A22 = (1.0/areaY) * int2d(Th)( aCoeff * (1.0 + dy(chi2)) );
+
+cout << endl;
+cout << "============================================================" << endl;
+cout << "  HOMOGENIZED MATRIX A*" << endl;
+cout << "============================================================" << endl;
+cout << "  A* = [ " << A11 << "   " << A12 << " ]" << endl;
+cout << "       [ " << A21 << "   " << A22 << " ]" << endl;
+cout << endl;
+
+// Symmetry check
+cout << "  Symmetry check: |A*_12 - A*_21| = "
+     << abs(A12 - A21) << endl;
+
+// Bounds
+real volFrac = pi * R^2;
+real aVoigt = aM*(1.0 - volFrac) + aI*volFrac;
+real aReuss = 1.0 / ((1.0 - volFrac)/aM + volFrac/aI);
+
+cout << endl;
+cout << "  Volume fraction of inclusion: " << volFrac << endl;
+cout << "  Voigt (upper) bound:  " << aVoigt << endl;
+cout << "  Reuss (lower) bound:  " << aReuss << endl;
+cout << "  Computed A*_11:       " << A11 << endl;
+cout << "  Reuss <= A*_11 <= Voigt? "
+     << ( (aReuss <= A11+1e-10) && (A11 <= aVoigt+1e-10) ? "YES" : "NO" )
+     << endl;
+cout << "============================================================" << endl;
+
+// =========================
+// SECTION 7: VISUALIZATION
+// =========================
+
+plot(Th, wait=true, cmm="Unit Cell Mesh");
+plot(aCoeff, fill=true, wait=true, value=true,
+     cmm="Diffusion coefficient a(y)");
+plot(chi1, fill=true, wait=true, value=true,
+     cmm="Cell corrector chi_1");
+plot(chi2, fill=true, wait=true, value=true,
+     cmm="Cell corrector chi_2");
+
+// Corrected flux: a(y)(e_j + grad chi_j)
+Vh flux1x = aCoeff * (1.0 + dx(chi1));
+Vh flux1y = aCoeff * dy(chi1);
+plot(flux1x, fill=true, wait=true, value=true,
+     cmm="Flux component: a(y)(1 + d chi_1/dx)");
+
+// =========================
+// SECTION 8: PARAMETER STUDY
+// =========================
+// Vary the inclusion radius and compute A*_11 for each.
+// This shows how the effective conductivity depends on
+// the microstructure geometry.
+
+cout << endl;
+cout << "============================================================" << endl;
+cout << "  PARAMETER STUDY: A*_11 vs inclusion radius R" << endl;
+cout << "============================================================" << endl;
+cout << "  R      | Vol.Frac | A*_11    | Voigt    | Reuss" << endl;
+cout << "  -------|----------|----------|----------|----------" << endl;
+
+int nStudy = 8;
+for (int k = 1; k <= nStudy; k++) {
+    real Rk = 0.05 * k;  // R = 0.05, 0.10, ..., 0.40
+
+    // Safety: R must be < 0.5 (circle must fit in unit cell)
+    if (Rk >= 0.5) break;
+
+    // Rebuild mesh for this radius
+    border bBot(t=0, 1)    { x = t;   y = 0;   label = 1; }
+    border bRight(t=0, 1)  { x = 1;   y = t;   label = 2; }
+    border bTop(t=1, 0)    { x = t;   y = 1;   label = 3; }
+    border bLeft(t=1, 0)   { x = 0;   y = t;   label = 4; }
+    border bCirc(t=0, 2*pi) {
+        x = cx + Rk*cos(t);
+        y = cy + Rk*sin(t);
+        label = 5;
+    }
+
+    mesh ThK = buildmesh(
+        bBot(nOuter) + bRight(nOuter) + bTop(nOuter) + bLeft(nOuter)
+        + bCirc(-nCircle)
+    );
+
+    int regM = ThK(0.1, 0.1).region;
+    int regI = ThK(cx, cy).region;
+
+    fespace Vh0k(ThK, P0);
+    Vh0k aK = aM * (region == regM) + aI * (region == regI);
+
+    fespace Vhk(ThK, P2,
+        periodic=[[1, x], [3, x], [2, y], [4, y]]);
+    Vhk chK, vK;
+
+    // Solve cell problem 1 only (A*_11)
+    solve CellK(chK, vK) =
+        int2d(ThK)( aK * (dx(chK)*dx(vK) + dy(chK)*dy(vK)) )
+      + int2d(ThK)( aK * dx(vK) );
+
+    real areaK = int2d(ThK)(1.0);
+    real Ak11 = (1.0/areaK) * int2d(ThK)( aK * (1.0 + dx(chK)) );
+
+    real vfK = pi * Rk^2;
+    real voigtK = aM*(1.0-vfK) + aI*vfK;
+    real reussK = 1.0 / ((1.0-vfK)/aM + vfK/aI);
+
+    cout << "  " << Rk << "  | " << vfK << " | " << Ak11
+         << " | " << voigtK << " | " << reussK << endl;
+}
+
+cout << "============================================================" << endl;
+cout << "  Computation complete." << endl;
+cout << "============================================================" << endl;

@@ -1,0 +1,81 @@
+// ============================================================
+// Step 1: Unit Cell Geometry and Mesh Generation
+// ============================================================
+// We define the periodic unit cell Y = [0,1]^2 with a
+// circular inclusion of radius R centered at (0.5, 0.5).
+//
+// This models a composite material with two phases:
+//   - Matrix phase (outside the circle)
+//   - Inclusion phase (inside the circle)
+//
+// Boundary labels:
+//   1 = bottom, 2 = right, 3 = top, 4 = left
+//   5 = interface (circle boundary)
+// ============================================================
+
+// --- Parameters ---
+real R = 0.3;            // Radius of the circular inclusion
+real cx = 0.5, cy = 0.5; // Center of the inclusion
+int nOuter = 40;          // Mesh points on each outer edge
+int nCircle = 60;         // Mesh points on the circle
+
+// --- Outer boundary of unit cell Y = [0,1]^2 ---
+border bottom(t=0, 1)  { x = t;   y = 0;   label = 1; }
+border right(t=0, 1)   { x = 1;   y = t;   label = 2; }
+border top(t=1, 0)     { x = t;   y = 1;   label = 3; }
+border left(t=1, 0)    { x = 0;   y = t;   label = 4; }
+
+// --- Circular inclusion boundary ---
+border circle(t=0, 2*pi) {
+    x = cx + R*cos(t);
+    y = cy + R*sin(t);
+    label = 5;
+}
+
+// --- Build the mesh ---
+// The matrix region is between the outer square and the circle.
+// The inclusion region is inside the circle.
+// Note: negative sign on nCircle means the circle is a hole
+// in the outer mesh, positive means it bounds the inner mesh.
+
+// Full mesh (both regions)
+mesh Th = buildmesh(
+    bottom(nOuter) + right(nOuter) + top(nOuter) + left(nOuter)
+    + circle(-nCircle)
+);
+
+// --- Define regions ---
+// Region labels: 0 = matrix (outside circle), region inside = inclusion
+// FreeFEM automatically assigns region labels.
+// We can identify them by checking a point inside the circle.
+int regionMatrix = Th(0.1, 0.1).region;
+int regionInclusion = Th(cx, cy).region;
+
+cout << "============================================" << endl;
+cout << "  Step 1: Unit Cell Mesh Generation" << endl;
+cout << "============================================" << endl;
+cout << "Unit cell: Y = [0,1]^2" << endl;
+cout << "Inclusion: circle, center=(" << cx << "," << cy
+     << "), radius=" << R << endl;
+cout << "Matrix region label:    " << regionMatrix << endl;
+cout << "Inclusion region label: " << regionInclusion << endl;
+cout << "Number of triangles:    " << Th.nt << endl;
+cout << "Number of vertices:     " << Th.nv << endl;
+cout << "============================================" << endl;
+
+// --- Plot the mesh ---
+plot(Th, wait=true, cmm="Unit Cell Mesh (Step 1)");
+
+// --- Visualize the coefficient a(y) ---
+// Define a piecewise constant diffusion coefficient:
+//   a(y) = aM in the matrix
+//   a(y) = aI in the inclusion
+real aM = 1.0;   // Diffusion in matrix
+real aI = 10.0;  // Diffusion in inclusion
+
+fespace Vh0(Th, P0);  // Piecewise constant space
+Vh0 aCoeff = aM * (region == regionMatrix)
+           + aI * (region == regionInclusion);
+
+plot(aCoeff, fill=true, wait=true, value=true,
+     cmm="Diffusion coefficient a(y) (Step 1)");

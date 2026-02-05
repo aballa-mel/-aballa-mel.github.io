@@ -1,0 +1,150 @@
+// ============================================================
+// Step 3: Computing the Homogenized (Effective) Coefficients
+// ============================================================
+//
+// After solving the cell problems for chi_1 and chi_2,
+// the homogenized diffusion matrix A* is given by:
+//
+//   A*_ij = int_Y a(y) (e_j + grad_y(chi_j)) . e_i  dy
+//
+// Expanding for i,j = 1,2:
+//
+//   A*_11 = int_Y a(y) (1 + d(chi_1)/dx) dy
+//   A*_12 = int_Y a(y) (d(chi_2)/dx)     dy
+//   A*_21 = int_Y a(y) (d(chi_1)/dy)     dy
+//   A*_22 = int_Y a(y) (1 + d(chi_2)/dy) dy
+//
+// Equivalently (using the energy formulation):
+//
+//   A*_ij = int_Y a(y) (e_j + grad(chi_j)) . (e_i + grad(chi_i)) dy
+//
+// For isotropic inclusions in a symmetric geometry,
+// A* is symmetric and often diagonal: A*_12 = A*_21 ~ 0.
+//
+// ============================================================
+
+// ==========================================
+// Reproduce Steps 1-2 (mesh + cell problems)
+// ==========================================
+
+real R = 0.3;
+real cx = 0.5, cy = 0.5;
+int nOuter = 40;
+int nCircle = 60;
+
+border bottom(t=0, 1)  { x = t;   y = 0;   label = 1; }
+border right(t=0, 1)   { x = 1;   y = t;   label = 2; }
+border top(t=1, 0)     { x = t;   y = 1;   label = 3; }
+border left(t=1, 0)    { x = 0;   y = t;   label = 4; }
+border circle(t=0, 2*pi) {
+    x = cx + R*cos(t);
+    y = cy + R*sin(t);
+    label = 5;
+}
+
+mesh Th = buildmesh(
+    bottom(nOuter) + right(nOuter) + top(nOuter) + left(nOuter)
+    + circle(-nCircle)
+);
+
+int regionMatrix = Th(0.1, 0.1).region;
+int regionInclusion = Th(cx, cy).region;
+
+real aM = 1.0;
+real aI = 10.0;
+
+fespace Vh0(Th, P0);
+Vh0 aCoeff = aM * (region == regionMatrix)
+           + aI * (region == regionInclusion);
+
+fespace Vh(Th, P2, periodic=[[1, x], [3, x], [2, y], [4, y]]);
+Vh chi1, chi2, v;
+
+// Solve cell problem 1
+solve CellPb1(chi1, v) =
+    int2d(Th)( aCoeff * (dx(chi1)*dx(v) + dy(chi1)*dy(v)) )
+  + int2d(Th)( aCoeff * dx(v) );
+chi1 = chi1 - int2d(Th)(chi1) / int2d(Th)(1.0);
+
+// Solve cell problem 2
+solve CellPb2(chi2, v) =
+    int2d(Th)( aCoeff * (dx(chi2)*dx(v) + dy(chi2)*dy(v)) )
+  + int2d(Th)( aCoeff * dy(v) );
+chi2 = chi2 - int2d(Th)(chi2) / int2d(Th)(1.0);
+
+// ==========================================
+// Step 3: Compute Homogenized Matrix A*
+// ==========================================
+
+real areaY = int2d(Th)(1.0);  // Should be 1.0 for unit cell
+
+// --- Method 1: Direct formula ---
+// A*_ij = (1/|Y|) int_Y a(y) (delta_ij + d(chi_j)/dx_i) dy
+
+real A11 = (1.0/areaY) * int2d(Th)( aCoeff * (1.0 + dx(chi1)) );
+real A12 = (1.0/areaY) * int2d(Th)( aCoeff * dx(chi2) );
+real A21 = (1.0/areaY) * int2d(Th)( aCoeff * dy(chi1) );
+real A22 = (1.0/areaY) * int2d(Th)( aCoeff * (1.0 + dy(chi2)) );
+
+cout << "============================================" << endl;
+cout << "  Step 3: Homogenized Coefficients" << endl;
+cout << "============================================" << endl;
+cout << endl;
+cout << "  Parameters:" << endl;
+cout << "    Inclusion radius R = " << R << endl;
+cout << "    Matrix diffusivity  aM = " << aM << endl;
+cout << "    Inclusion diffusivity aI = " << aI << endl;
+cout << "    Volume fraction of inclusion = "
+     << pi*R^2 << endl;
+cout << endl;
+
+cout << "  Method 1: Direct formula" << endl;
+cout << "  A*_ij = (1/|Y|) int_Y a(y)(delta_ij + d chi_j/dy_i) dy" << endl;
+cout << endl;
+cout << "  Homogenized matrix A* =" << endl;
+cout << "    [ " << A11 << "   " << A12 << " ]" << endl;
+cout << "    [ " << A21 << "   " << A22 << " ]" << endl;
+cout << endl;
+
+// --- Method 2: Energy (symmetric) formula ---
+// A*_ij = (1/|Y|) int_Y a(y)(e_j + grad chi_j).(e_i + grad chi_i) dy
+// This form is always symmetric.
+
+real As11 = (1.0/areaY) * int2d(Th)(
+    aCoeff * ( (1.0+dx(chi1))*(1.0+dx(chi1)) + dy(chi1)*dy(chi1) )
+);
+real As12 = (1.0/areaY) * int2d(Th)(
+    aCoeff * ( (1.0+dx(chi1))*dx(chi2) + dy(chi1)*(1.0+dy(chi2)) )
+);
+real As22 = (1.0/areaY) * int2d(Th)(
+    aCoeff * ( dx(chi2)*dx(chi2) + (1.0+dy(chi2))*(1.0+dy(chi2)) )
+);
+
+cout << "  Method 2: Energy (symmetric) formula" << endl;
+cout << "  A*_ij = (1/|Y|) int_Y a(y)(e_j+grad chi_j).(e_i+grad chi_i) dy"
+     << endl;
+cout << endl;
+cout << "  Homogenized matrix A* =" << endl;
+cout << "    [ " << As11 << "   " << As12 << " ]" << endl;
+cout << "    [ " << As12 << "   " << As22 << " ]" << endl;
+cout << endl;
+
+// --- Comparison with bounds ---
+// Voigt (upper) bound: arithmetic mean
+real aVoigt = aM*(1.0 - pi*R^2) + aI*(pi*R^2);
+// Reuss (lower) bound: harmonic mean
+real aReuss = 1.0 / ( (1.0 - pi*R^2)/aM + (pi*R^2)/aI );
+
+cout << "  Analytical bounds:" << endl;
+cout << "    Voigt (upper) bound = " << aVoigt << endl;
+cout << "    Reuss (lower) bound = " << aReuss << endl;
+cout << "    Computed A*_11      = " << A11 << endl;
+cout << "    Check: Reuss <= A*_11 <= Voigt? "
+     << ( (aReuss <= A11) && (A11 <= aVoigt) ? "YES" : "NO" ) << endl;
+cout << "============================================" << endl;
+
+// --- Visualize ---
+plot(chi1, fill=true, wait=true, value=true,
+     cmm="chi_1 (corrector for direction e_1)");
+plot(chi2, fill=true, wait=true, value=true,
+     cmm="chi_2 (corrector for direction e_2)");
