@@ -1,0 +1,132 @@
+// ============================================================================
+// cell_domain.edp
+// Define the unit cell Y with three phases for concrete carbonation
+// Phase 1: Solid inclusion (inert, no diffusion)
+// Phase 2: Water film in pores (calcium hydroxide and CO2 diffuse here)
+// Phase 3: Air space in pores (CO2 diffuses here)
+//
+// Volume fractions in square domain [0,1]^2:
+//   - Solid: 0.68 (68%)
+//   - Water: 0.10 (10%)
+//   - Air:   0.22 (22%)
+//
+// Uses radius-based phase tagging with concentric circles centered in the
+// unit square. Phases are defined via func expressions using implicit (x,y).
+// ============================================================================
+
+// Mathematical constant
+real pi = 3.14159265359;
+
+// ============================================================================
+// RADIUS CALCULATION FOR SQUARE DOMAIN [0,1]^2
+// ============================================================================
+// Solid circle area: pi * Rsolid^2 = 0.68  =>  Rsolid = sqrt(0.68/pi)
+// Water annulus area: pi * (Rwater^2 - Rsolid^2) = 0.10
+//   => Rwater = sqrt((0.68 + 0.10)/pi)
+// Air: remaining area = 1 - 0.68 - 0.10 = 0.22
+
+real Rsolid = sqrt(0.68 / pi);           // ~ 0.4653
+real Rwater = sqrt((0.68 + 0.10) / pi);  // ~ 0.4983
+
+// Constraint check: Rwater must fit within the inscribed circle of [0,1]^2
+if (Rwater > 0.5)
+{
+  cout << "ERROR: Rwater = " << Rwater << " exceeds 0.5 (half the domain side)." << endl;
+  cout << "The requested volume fractions cannot be achieved with concentric" << endl;
+  cout << "circles in a [0,1]^2 domain. Reduce the solid+water fraction below"
+       << " pi/4 ~ 0.785." << endl;
+  // Exit rather than silently changing fractions
+  assert(Rwater <= 0.5);
+}
+
+// Domain parameters
+real cx = 0.5;              // Center x-coordinate
+real cy = 0.5;              // Center y-coordinate
+int Ncell = 120;            // Mesh resolution per side
+
+// Physical diffusion coefficients for each phase
+real aSolid = 0.0;          // NO diffusion in solid (inert)
+real aCO2Water = 2.0e-9;    // CO2 diffusion in pore water [m^2/s]
+real aCaOH2Water = 1.5e-9;  // Calcium hydroxide diffusion in pore water [m^2/s]
+real aCO2Air = 1.5e-5;      // CO2 diffusion in pore air [m^2/s]
+
+// ============================================================================
+// Phase indicator functions (using implicit x, y from FreeFEM++)
+// ============================================================================
+// Distance from center
+func rr = sqrt((x - cx)^2 + (y - cy)^2);
+
+// Phase indicators: exactly one is 1.0 at each point
+func isSolid = (rr <= Rsolid) ? 1.0 : 0.0;
+func isWater = (rr > Rsolid && rr <= Rwater) ? 1.0 : 0.0;
+func isAir   = (rr > Rwater) ? 1.0 : 0.0;
+
+// ============================================================================
+// Build cell mesh (structured, square domain, no holes)
+// ============================================================================
+mesh cellMesh = square(Ncell, Ncell, [x, y]);
+
+cout << "============================================================" << endl;
+cout << "  CELL DOMAIN SETUP (Concrete Carbonation Microscale)" << endl;
+cout << "============================================================" << endl;
+cout << "  Unit cell: Y = [0,1]^2" << endl;
+cout << "  Center: (" << cx << ", " << cy << ")" << endl;
+cout << endl;
+cout << "  TARGET VOLUME FRACTIONS:" << endl;
+cout << "    Solid: 0.68 (68%)" << endl;
+cout << "    Water: 0.10 (10%)" << endl;
+cout << "    Air:   0.22 (22%)" << endl;
+cout << endl;
+cout << "  COMPUTED RADII:" << endl;
+cout << "    Rsolid = " << Rsolid << endl;
+cout << "    Rwater = " << Rwater << endl;
+cout << "    Water annulus width = " << (Rwater - Rsolid) << endl;
+cout << "    Mesh spacing h = " << (1.0 / Ncell) << endl;
+cout << "    Elements across water film ~ " << ((Rwater - Rsolid) * Ncell) << endl;
+cout << endl;
+cout << "  Mesh: " << Ncell << " x " << Ncell << endl;
+cout << "    Triangles: " << cellMesh.nt << endl;
+cout << "    Vertices:  " << cellMesh.nv << endl;
+cout << endl;
+cout << "  DIFFUSION COEFFICIENTS:" << endl;
+cout << "    aSolid      = " << aSolid << " (inert)" << endl;
+cout << "    aCO2Water   = " << aCO2Water << endl;
+cout << "    aCaOH2Water = " << aCaOH2Water << endl;
+cout << "    aCO2Air     = " << aCO2Air << endl;
+cout << endl;
+
+// ============================================================================
+// Define finite element spaces
+// ============================================================================
+fespace Vh(cellMesh, P1);
+fespace Vh0(cellMesh, P0);
+
+// Phase indicator fields for visualization (P0 is appropriate for discontinuous indicators)
+Vh0 indSolid = isSolid;
+Vh0 indWater = isWater;
+Vh0 indAir   = isAir;
+
+// ============================================================================
+// VERIFY VOLUME FRACTIONS
+// ============================================================================
+{
+  real cellArea = int2d(cellMesh)(1.0);
+  real volSolid = int2d(cellMesh)(isSolid) / cellArea;
+  real volWater = int2d(cellMesh)(isWater) / cellArea;
+  real volAir   = int2d(cellMesh)(isAir)   / cellArea;
+
+  cout << "  VOLUME FRACTION VERIFICATION:" << endl;
+  cout << "    Solid: " << volSolid << " (target 0.68, error "
+       << abs(volSolid - 0.68) * 100.0 << "%)" << endl;
+  cout << "    Water: " << volWater << " (target 0.10, error "
+       << abs(volWater - 0.10) * 100.0 << "%)" << endl;
+  cout << "    Air:   " << volAir   << " (target 0.22, error "
+       << abs(volAir   - 0.22) * 100.0 << "%)" << endl;
+  cout << "    Sum:   " << (volSolid + volWater + volAir) << endl;
+  cout << "============================================================" << endl;
+  cout << endl;
+}
+
+// ============================================================================
+// End of cell_domain.edp
+// ============================================================================

@@ -1,0 +1,279 @@
+// ============================================================================
+// cell_problems_solver.edp
+// Solve three cell problems for concrete carbonation homogenization
+//
+// Cell Problem 1: CO2 in pore air (independent)
+// Cell Problem 2: CO2 in pore water (independent -- see NOTE on Henry's law)
+// Cell Problem 3: Calcium hydroxide in pore water (independent)
+//
+// NOTE ON HENRY'S LAW:
+//   A true Henry's law coupling requires an interface condition at the
+//   air-water boundary: c_water = H * c_air. This would require either a
+//   combined cell problem on both phases with a transmission condition, or
+//   an iterative coupling scheme. The current implementation solves each
+//   phase independently, which gives the effective diffusivity within each
+//   phase but does NOT capture cross-phase coupling.
+//
+// Includes: cell_domain.edp
+// Outputs: cell_results.txt, cell_results.csv, visualization plots (EPS)
+// ============================================================================
+
+include "cell_domain.edp"
+
+cout << endl;
+cout << "============================================================" << endl;
+cout << "  CELL PROBLEMS SOLVER" << endl;
+cout << "============================================================" << endl;
+cout << endl;
+
+// ============================================================================
+// Finite element space with periodic boundary conditions
+// ============================================================================
+// FreeFEM boundary labels for square(N,N): 1=bottom, 2=right, 3=top, 4=left
+// Periodicity: bottom<->top (matched by x), right<->left (matched by y)
+fespace cellVh(cellMesh, P1,
+    periodic=[[1, x], [3, x], [2, y], [4, y]]);
+
+// P0 space for piecewise constant diffusion coefficients
+fespace cellVh0(cellMesh, P0);
+
+// ============================================================================
+// Phase-restricted diffusion coefficients (P0 fields)
+// ============================================================================
+cellVh0 aCO2air     = aCO2Air   * isAir;
+cellVh0 aCO2water   = aCO2Water * isWater;
+cellVh0 aCaOH2water = aCaOH2Water * isWater;
+
+// Small regularization for well-posedness (adds epsilon*I mass term)
+// This ensures the bilinear form is coercive even where a=0.
+// The mean is subtracted post-solve, so the bias is removed.
+real epsilon = 1e-8;
+
+// ============================================================================
+// CELL PROBLEM 1: CO2 in Pore Air
+// ============================================================================
+// Find chi_j^air in H^1_per(Y) such that for all v in H^1_per(Y):
+//   int_Y a_air (e_j + grad chi_j) . grad v = 0
+// Weak form (moving e_j term to RHS):
+//   int_Y a_air grad(chi_j) . grad(v) = - int_Y a_air e_j . grad(v)
+// ============================================================================
+cout << "Solving Cell Problem 1: CO2 in pore air..." << endl;
+
+cellVh chi1CO2air, v1;
+cellVh chi2CO2air, v2;
+
+// Direction e1 = (1,0)
+solve cellProblem1X(chi1CO2air, v1) =
+    int2d(cellMesh)( aCO2air * (dx(chi1CO2air)*dx(v1) + dy(chi1CO2air)*dy(v1)) )
+  + int2d(cellMesh)( aCO2air * dx(v1) )
+  + int2d(cellMesh)( epsilon * chi1CO2air * v1 );
+
+chi1CO2air = chi1CO2air - int2d(cellMesh)(chi1CO2air) / int2d(cellMesh)(1.0);
+cout << "  ||chi1_CO2air||_L2 = " << sqrt(int2d(cellMesh)(chi1CO2air^2)) << endl;
+
+// Direction e2 = (0,1)
+solve cellProblem1Y(chi2CO2air, v2) =
+    int2d(cellMesh)( aCO2air * (dx(chi2CO2air)*dx(v2) + dy(chi2CO2air)*dy(v2)) )
+  + int2d(cellMesh)( aCO2air * dy(v2) )
+  + int2d(cellMesh)( epsilon * chi2CO2air * v2 );
+
+chi2CO2air = chi2CO2air - int2d(cellMesh)(chi2CO2air) / int2d(cellMesh)(1.0);
+cout << "  ||chi2_CO2air||_L2 = " << sqrt(int2d(cellMesh)(chi2CO2air^2)) << endl;
+cout << "  Done." << endl << endl;
+
+// ============================================================================
+// CELL PROBLEM 2: CO2 in Pore Water (phase-independent, no Henry coupling)
+// ============================================================================
+cout << "Solving Cell Problem 2: CO2 in pore water..." << endl;
+
+cellVh chi1CO2water, v3;
+cellVh chi2CO2water, v4;
+
+// Direction e1
+solve cellProblem2X(chi1CO2water, v3) =
+    int2d(cellMesh)( aCO2water * (dx(chi1CO2water)*dx(v3) + dy(chi1CO2water)*dy(v3)) )
+  + int2d(cellMesh)( aCO2water * dx(v3) )
+  + int2d(cellMesh)( epsilon * chi1CO2water * v3 );
+
+chi1CO2water = chi1CO2water - int2d(cellMesh)(chi1CO2water) / int2d(cellMesh)(1.0);
+cout << "  ||chi1_CO2water||_L2 = " << sqrt(int2d(cellMesh)(chi1CO2water^2)) << endl;
+
+// Direction e2
+solve cellProblem2Y(chi2CO2water, v4) =
+    int2d(cellMesh)( aCO2water * (dx(chi2CO2water)*dx(v4) + dy(chi2CO2water)*dy(v4)) )
+  + int2d(cellMesh)( aCO2water * dy(v4) )
+  + int2d(cellMesh)( epsilon * chi2CO2water * v4 );
+
+chi2CO2water = chi2CO2water - int2d(cellMesh)(chi2CO2water) / int2d(cellMesh)(1.0);
+cout << "  ||chi2_CO2water||_L2 = " << sqrt(int2d(cellMesh)(chi2CO2water^2)) << endl;
+cout << "  Done." << endl << endl;
+
+// ============================================================================
+// CELL PROBLEM 3: Calcium Hydroxide in Pore Water (independent)
+// ============================================================================
+cout << "Solving Cell Problem 3: CaOH2 in pore water..." << endl;
+
+cellVh chi1CaOH2water, v5;
+cellVh chi2CaOH2water, v6;
+
+// Direction e1
+solve cellProblem3X(chi1CaOH2water, v5) =
+    int2d(cellMesh)( aCaOH2water * (dx(chi1CaOH2water)*dx(v5) + dy(chi1CaOH2water)*dy(v5)) )
+  + int2d(cellMesh)( aCaOH2water * dx(v5) )
+  + int2d(cellMesh)( epsilon * chi1CaOH2water * v5 );
+
+chi1CaOH2water = chi1CaOH2water - int2d(cellMesh)(chi1CaOH2water) / int2d(cellMesh)(1.0);
+cout << "  ||chi1_CaOH2water||_L2 = " << sqrt(int2d(cellMesh)(chi1CaOH2water^2)) << endl;
+
+// Direction e2
+solve cellProblem3Y(chi2CaOH2water, v6) =
+    int2d(cellMesh)( aCaOH2water * (dx(chi2CaOH2water)*dx(v6) + dy(chi2CaOH2water)*dy(v6)) )
+  + int2d(cellMesh)( aCaOH2water * dy(v6) )
+  + int2d(cellMesh)( epsilon * chi2CaOH2water * v6 );
+
+chi2CaOH2water = chi2CaOH2water - int2d(cellMesh)(chi2CaOH2water) / int2d(cellMesh)(1.0);
+cout << "  ||chi2_CaOH2water||_L2 = " << sqrt(int2d(cellMesh)(chi2CaOH2water^2)) << endl;
+cout << "  Done." << endl << endl;
+
+// ============================================================================
+// COMPUTE HOMOGENIZED DIFFUSION TENSORS A*
+// ============================================================================
+// A*_ij = (1/|Y|) int_Y a(y) (e_i + grad chi_i) . e_j dy
+// ============================================================================
+cout << "============================================================" << endl;
+cout << "  HOMOGENIZED DIFFUSION TENSORS" << endl;
+cout << "============================================================" << endl;
+
+real cellArea = int2d(cellMesh)(1.0);
+
+// Tensor 1: CO2 in pore air
+real A11CO2air = (1.0/cellArea) * int2d(cellMesh)( aCO2air * (1.0 + dx(chi1CO2air)) );
+real A12CO2air = (1.0/cellArea) * int2d(cellMesh)( aCO2air * dy(chi1CO2air) );
+real A21CO2air = (1.0/cellArea) * int2d(cellMesh)( aCO2air * dx(chi2CO2air) );
+real A22CO2air = (1.0/cellArea) * int2d(cellMesh)( aCO2air * (1.0 + dy(chi2CO2air)) );
+
+cout << endl << "  A* (CO2 in pore air):" << endl;
+cout << "    [ " << A11CO2air << "   " << A12CO2air << " ]" << endl;
+cout << "    [ " << A21CO2air << "   " << A22CO2air << " ]" << endl;
+cout << "    |A12-A21| = " << abs(A12CO2air - A21CO2air) << endl;
+
+// Tensor 2: CO2 in pore water
+real A11CO2water = (1.0/cellArea) * int2d(cellMesh)( aCO2water * (1.0 + dx(chi1CO2water)) );
+real A12CO2water = (1.0/cellArea) * int2d(cellMesh)( aCO2water * dy(chi1CO2water) );
+real A21CO2water = (1.0/cellArea) * int2d(cellMesh)( aCO2water * dx(chi2CO2water) );
+real A22CO2water = (1.0/cellArea) * int2d(cellMesh)( aCO2water * (1.0 + dy(chi2CO2water)) );
+
+cout << endl << "  A* (CO2 in pore water):" << endl;
+cout << "    [ " << A11CO2water << "   " << A12CO2water << " ]" << endl;
+cout << "    [ " << A21CO2water << "   " << A22CO2water << " ]" << endl;
+cout << "    |A12-A21| = " << abs(A12CO2water - A21CO2water) << endl;
+
+// Tensor 3: CaOH2 in pore water
+real A11CaOH2water = (1.0/cellArea) * int2d(cellMesh)( aCaOH2water * (1.0 + dx(chi1CaOH2water)) );
+real A12CaOH2water = (1.0/cellArea) * int2d(cellMesh)( aCaOH2water * dy(chi1CaOH2water) );
+real A21CaOH2water = (1.0/cellArea) * int2d(cellMesh)( aCaOH2water * dx(chi2CaOH2water) );
+real A22CaOH2water = (1.0/cellArea) * int2d(cellMesh)( aCaOH2water * (1.0 + dy(chi2CaOH2water)) );
+
+cout << endl << "  A* (CaOH2 in pore water):" << endl;
+cout << "    [ " << A11CaOH2water << "   " << A12CaOH2water << " ]" << endl;
+cout << "    [ " << A21CaOH2water << "   " << A22CaOH2water << " ]" << endl;
+cout << "    |A12-A21| = " << abs(A12CaOH2water - A21CaOH2water) << endl;
+
+cout << "============================================================" << endl << endl;
+
+// ============================================================================
+// POST-SOLVE VOLUME FRACTION VERIFICATION
+// ============================================================================
+real volFracSolid = int2d(cellMesh)(isSolid) / cellArea;
+real volFracWater = int2d(cellMesh)(isWater) / cellArea;
+real volFracAir   = int2d(cellMesh)(isAir)   / cellArea;
+
+cout << "  VOLUME FRACTIONS (post-solve):" << endl;
+cout << "    Solid: " << volFracSolid << " (target 0.68)" << endl;
+cout << "    Water: " << volFracWater << " (target 0.10)" << endl;
+cout << "    Air:   " << volFracAir   << " (target 0.22)" << endl;
+cout << "    Sum:   " << (volFracSolid + volFracWater + volFracAir) << endl;
+cout << endl;
+
+// ============================================================================
+// SAVE RESULTS (human-readable)
+// ============================================================================
+{
+  ofstream file("cell_results.txt");
+  file << "CELL PROBLEMS RESULTS - CONCRETE CARBONATION" << endl;
+  file << "==============================================" << endl;
+  file << endl;
+
+  file << "VOLUME FRACTIONS:" << endl;
+  file << "  Solid: " << volFracSolid << " (target 0.68)" << endl;
+  file << "  Water: " << volFracWater << " (target 0.10)" << endl;
+  file << "  Air:   " << volFracAir   << " (target 0.22)" << endl;
+  file << endl;
+
+  file << "A* (CO2 in air):    [" << A11CO2air << ", " << A12CO2air
+       << "; " << A21CO2air << ", " << A22CO2air << "]" << endl;
+  file << "A* (CO2 in water):  [" << A11CO2water << ", " << A12CO2water
+       << "; " << A21CO2water << ", " << A22CO2water << "]" << endl;
+  file << "A* (CaOH2 in water):[" << A11CaOH2water << ", " << A12CaOH2water
+       << "; " << A21CaOH2water << ", " << A22CaOH2water << "]" << endl;
+  file << endl;
+
+  file << "PARAMETERS:" << endl;
+  file << "  Rsolid = " << Rsolid << endl;
+  file << "  Rwater = " << Rwater << endl;
+  file << "  aCO2Air = " << aCO2Air << endl;
+  file << "  aCO2Water = " << aCO2Water << endl;
+  file << "  aCaOH2Water = " << aCaOH2Water << endl;
+  file << "  epsilon = " << epsilon << endl;
+}
+
+// Machine-readable CSV output
+{
+  ofstream csv("cell_results.csv");
+  csv << "tensor,A11,A12,A21,A22" << endl;
+  csv << "CO2_air," << A11CO2air << "," << A12CO2air << ","
+      << A21CO2air << "," << A22CO2air << endl;
+  csv << "CO2_water," << A11CO2water << "," << A12CO2water << ","
+      << A21CO2water << "," << A22CO2water << endl;
+  csv << "CaOH2_water," << A11CaOH2water << "," << A12CaOH2water << ","
+      << A21CaOH2water << "," << A22CaOH2water << endl;
+}
+
+cout << "  Results saved to: cell_results.txt, cell_results.csv" << endl;
+cout << endl;
+
+// ============================================================================
+// VISUALIZATION (non-blocking for batch use)
+// ============================================================================
+cout << "Generating visualization plots..." << endl;
+
+plot(cellMesh, wait=false, cmm="Cell Mesh", ps="plot_01_cell_mesh.eps");
+
+cellVh0 phaseMarker = 1.0*indSolid + 2.0*indWater + 3.0*indAir;
+plot(phaseMarker, fill=true, value=true, wait=false,
+     cmm="Phases: 1=Solid 2=Water 3=Air", ps="plot_02_phases.eps");
+
+plot(chi1CO2air, fill=true, value=true, wait=false,
+     cmm="chi1 CO2 air", ps="plot_03_chi1_CO2air.eps");
+plot(chi2CO2air, fill=true, value=true, wait=false,
+     cmm="chi2 CO2 air", ps="plot_04_chi2_CO2air.eps");
+
+plot(chi1CO2water, fill=true, value=true, wait=false,
+     cmm="chi1 CO2 water", ps="plot_05_chi1_CO2water.eps");
+plot(chi2CO2water, fill=true, value=true, wait=false,
+     cmm="chi2 CO2 water", ps="plot_06_chi2_CO2water.eps");
+
+plot(chi1CaOH2water, fill=true, value=true, wait=false,
+     cmm="chi1 CaOH2 water", ps="plot_07_chi1_CaOH2water.eps");
+plot(chi2CaOH2water, fill=true, value=true, wait=false,
+     cmm="chi2 CaOH2 water", ps="plot_08_chi2_CaOH2water.eps");
+
+cout << "  Generated 8 EPS plots." << endl;
+cout << endl;
+cout << "============================================================" << endl;
+cout << "  CELL PROBLEMS SOLVER COMPLETED" << endl;
+cout << "============================================================" << endl;
+
+// ============================================================================
+// End of cell_problems_solver.edp
+// ============================================================================

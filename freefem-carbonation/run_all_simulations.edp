@@ -1,0 +1,35 @@
+// ============================================================================
+// run_all_simulations.edp
+// Main entry point for concrete carbonation microscale simulation
+//
+// This script simply includes the solver, which in turn includes the domain
+// definition. No duplicate includes.
+//
+// Usage:  FreeFem++ run_all_simulations.edp
+// ============================================================================
+
+cout << endl;
+cout << "===================================================================" << endl;
+cout << "  CONCRETE CARBONATION - MICROSCALE CELL PROBLEMS" << endl;
+cout << "===================================================================" << endl;
+cout << endl;
+
+// The solver already includes cell_domain.edp -- do NOT include it again here.
+include "cell_problems_solver.edp"
+
+cout << endl;
+cout << "===================================================================" << endl;
+cout << "  SIMULATION COMPLETE" << endl;
+cout << "===================================================================" << endl;
+cout << endl;
+cout << "Output files:" << endl;
+cout << "  cell_results.txt   - Human-readable results" << endl;
+cout << "  cell_results.csv   - Machine-readable tensor values" << endl;
+cout << "  plot_01_*.eps      - Cell mesh" << endl;
+cout << "  plot_02_*.eps      - Phase regions" << endl;
+cout << "  plot_03..08_*.eps  - Cell correctors (chi)" << endl;
+cout << endl;
+
+// ============================================================================
+// End of run_all_simulations.edp
+// ============================================================================
