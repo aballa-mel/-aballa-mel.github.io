@@ -1,0 +1,121 @@
+// ============================================================================
+// cell_domain2.edp
+// Unit cell geometry for concrete carbonation homogenization
+//
+// Geometry: concentric circles in a square unit cell [0,1]^2
+//   - r < Rsolid              (core):    solid matrix (cement paste)
+//   - Rsolid < r < Rwater     (annulus): pore water
+//   - r > Rwater              (outer):   pore air
+//
+// Volume fraction targets: Solid = 0.68, Water = 0.10, Air = 0.22
+// ============================================================================
+
+cout << "============================================================" << endl;
+cout << "  CELL DOMAIN SETUP" << endl;
+cout << "============================================================" << endl;
+
+// ----------------------------------------------------------------------------
+// Mesh parameters
+// ----------------------------------------------------------------------------
+int Nmesh = 60;       // grid cells per side
+int Ncirc = 120;      // points per circular boundary
+
+// ----------------------------------------------------------------------------
+// Geometric parameters (derived from volume fraction targets)
+// ----------------------------------------------------------------------------
+// Solid fraction = 0.68 => pi * Rsolid^2 = 0.68
+// Solid + Water  = 0.78 => pi * Rwater^2 = 0.78
+real Rsolid = sqrt(0.68 / pi);   // solid boundary radius     (~0.4653)
+real Rwater = sqrt(0.78 / pi);   // water/air boundary radius (~0.4981)
+
+cout << "  Rsolid (solid bdy)    = " << Rsolid << endl;
+cout << "  Rwater (water/air bdy)= " << Rwater << endl;
+
+// ----------------------------------------------------------------------------
+// Physical parameters
+// ----------------------------------------------------------------------------
+// Diffusion coefficients [m^2/s]
+real aCO2Air     = 1.6e-5;    // CO2 in air
+real aCO2Water   = 1.92e-9;   // CO2 in water
+real aCaOH2Water = 1.0e-9;    // Ca(OH)2 in water
+
+// Henry's law constant (dimensionless): c_water = HenryConst * c_air
+// CO2 at ~25 deg C
+real HenryConst = 0.83;
+
+cout << "  aCO2Air     = " << aCO2Air << endl;
+cout << "  aCO2Water   = " << aCO2Water << endl;
+cout << "  aCaOH2Water = " << aCaOH2Water << endl;
+cout << "  HenryConst  = " << HenryConst << endl;
+
+// ----------------------------------------------------------------------------
+// Mesh construction
+// ----------------------------------------------------------------------------
+// Unit cell boundaries (labels: 1=bottom, 2=right, 3=top, 4=left)
+border bBottom(t=0, 1)    { x = t;   y = 0;   label = 1; }
+border bRight(t=0, 1)     { x = 1;   y = t;   label = 2; }
+border bTop(t=0, 1)       { x = 1-t; y = 1;   label = 3; }
+border bLeft(t=0, 1)      { x = 0;   y = 1-t; label = 4; }
+
+// Solid boundary (solid/water interface), label 10
+border bSolid(t=0, 2*pi) {
+    x = 0.5 + Rsolid * cos(t);
+    y = 0.5 + Rsolid * sin(t);
+    label = 10;
+}
+
+// Water/air interface, label 20
+border bWaterAir(t=0, 2*pi) {
+    x = 0.5 + Rwater * cos(t);
+    y = 0.5 + Rwater * sin(t);
+    label = 20;
+}
+
+mesh cellMesh = buildmesh(
+    bBottom(Nmesh) + bRight(Nmesh) + bTop(Nmesh) + bLeft(Nmesh)
+  + bWaterAir(Ncirc) + bSolid(Ncirc)
+);
+
+cout << "  Mesh: " << cellMesh.nt << " triangles, "
+     << cellMesh.nv << " vertices" << endl;
+
+// ----------------------------------------------------------------------------
+// Phase identification
+// ----------------------------------------------------------------------------
+fespace Ph(cellMesh, P0);
+Ph regionId = region;
+
+// Identify region labels by sampling known locations
+int labelAir   = regionId(0.01, 0.01);                            // corner
+int labelWater = regionId(0.5, 0.5 + 0.5*(Rsolid + Rwater));     // annulus
+int labelSolid = regionId(0.5, 0.5);                              // center
+
+cout << "  Region labels: solid=" << labelSolid
+     << ", water=" << labelWater << ", air=" << labelAir << endl;
+
+// Phase indicator functions (P0)
+Ph isSolid = (region == labelSolid);
+Ph isWater = (region == labelWater);
+Ph isAir   = (region == labelAir);
+
+// Integer markers for visualization
+Ph indSolid = (region == labelSolid);
+Ph indWater = (region == labelWater);
+Ph indAir   = (region == labelAir);
+
+// Verify volume fractions
+real vfSolid = int2d(cellMesh)(isSolid) / int2d(cellMesh)(1.0);
+real vfWater = int2d(cellMesh)(isWater) / int2d(cellMesh)(1.0);
+real vfAir   = int2d(cellMesh)(isAir)   / int2d(cellMesh)(1.0);
+
+cout << "  Volume fractions:" << endl;
+cout << "    Solid: " << vfSolid << " (target 0.68)" << endl;
+cout << "    Water: " << vfWater << " (target 0.10)" << endl;
+cout << "    Air:   " << vfAir   << " (target 0.22)" << endl;
+cout << "    Sum:   " << (vfSolid + vfWater + vfAir) << endl;
+cout << "============================================================" << endl;
+cout << endl;
+
+// ============================================================================
+// End of cell_domain2.edp
+// ============================================================================
