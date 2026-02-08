@@ -1,0 +1,321 @@
+// ============================================================================
+// cell_problems_solver.edp
+// Solve cell problems for concrete carbonation homogenization
+//
+// COUPLED CO2 Cell Problem (replaces old Cell Problems 1 & 2):
+//   CO2 diffuses through both pore air and pore water, coupled at the
+//   air-water interface by Henry's law:  c_water = H * c_air.
+//
+//   DERIVATION (Henry substitution):
+//   -----------------------------------------------------------------
+//   Two-scale expansion with macroscopic variable u = c_air^0 gives
+//   c_water^0 = H*u. The correctors w^air_j, w^water_j satisfy:
+//
+//     In Y_air:   div_y[ a_air   (e_j + grad_y w^air_j)   ] = 0
+//     In Y_water: div_y[ a_water (H*e_j + grad_y w^water_j)] = 0
+//     On Gamma_aw: w^water_j = H * w^air_j   (Henry at O(eps))
+//     On Gamma_aw: flux continuity
+//
+//   Substitution phi_j = w^air_j, w^water_j = H*phi_j reduces this
+//   to a SINGLE elliptic problem on the full cell:
+//
+//     int_Y a_tilde (e_j + grad phi_j) . grad v = 0   for all v
+//
+//   where a_tilde = a_air in Y_air,  H*a_water in Y_water,  0 in Y_solid.
+//
+//   Recovery: chi^air_j = phi_j,  chi^water_j = H * phi_j
+//   -----------------------------------------------------------------
+//
+// Cell Problem 3: Ca(OH)2 in pore water (independent, unchanged)
+//
+// Includes: cell_domain2.edp
+// Outputs:  cell_results.txt, cell_results.csv, visualization plots (EPS)
+// ============================================================================
+
+include "cell_domain2.edp"
+
+cout << endl;
+cout << "============================================================" << endl;
+cout << "  CELL PROBLEMS SOLVER (Henry-coupled CO2)" << endl;
+cout << "============================================================" << endl;
+cout << endl;
+
+// ============================================================================
+// Finite element space with periodic boundary conditions
+// ============================================================================
+// FreeFEM boundary labels for square(N,N): 1=bottom, 2=right, 3=top, 4=left
+// Periodicity: bottom<->top (matched by x), right<->left (matched by y)
+fespace cellVh(cellMesh, P1,
+    periodic=[[1, x], [3, x], [2, y], [4, y]]);
+
+// P0 space for piecewise constant diffusion coefficients
+fespace cellVh0(cellMesh, P0);
+
+// ============================================================================
+// Diffusion coefficient fields
+// ============================================================================
+
+// --- Coupled CO2 coefficient (Henry substitution) ---
+// a_tilde = a_CO2_air      in Y_air
+//         = H * a_CO2_water in Y_water
+//         = 0               in Y_solid
+cellVh0 aCO2coupled = aCO2Air * isAir + HenryConst * aCO2Water * isWater;
+
+// --- CaOH2 in water (independent, single-phase) ---
+cellVh0 aCaOH2water = aCaOH2Water * isWater;
+
+// Small regularization for well-posedness (adds epsilon*I mass term).
+// Ensures coercivity where a=0; mean subtraction removes bias.
+real epsilon = 1e-8;
+
+// ============================================================================
+// COUPLED CELL PROBLEM: CO2 in pore air + pore water (Henry's law)
+// ============================================================================
+// Find phi_j in H^1_per(Y) such that for all v in H^1_per(Y):
+//   int_Y a_tilde (e_j + grad phi_j) . grad v = 0
+//
+// Weak form (e_j term moved to RHS):
+//   int_Y a_tilde grad(phi_j) . grad(v) = - int_Y a_tilde e_j . grad(v)
+//
+// After solving: chi^air_j = phi_j,  chi^water_j = H * phi_j
+// ============================================================================
+cout << "Solving Coupled CO2 Cell Problem (air + water, Henry-coupled)..." << endl;
+cout << "  Henry constant H = " << HenryConst << endl;
+
+cellVh phi1CO2, v1;   // direction e1
+cellVh phi2CO2, v2;   // direction e2
+
+// Direction e1 = (1,0)
+solve coupledCO2x(phi1CO2, v1) =
+    int2d(cellMesh)( aCO2coupled * (dx(phi1CO2)*dx(v1) + dy(phi1CO2)*dy(v1)) )
+  + int2d(cellMesh)( aCO2coupled * dx(v1) )
+  + int2d(cellMesh)( epsilon * phi1CO2 * v1 );
+
+phi1CO2 = phi1CO2 - int2d(cellMesh)(phi1CO2) / int2d(cellMesh)(1.0);
+cout << "  ||phi1_CO2||_L2 = " << sqrt(int2d(cellMesh)(phi1CO2^2)) << endl;
+
+// Direction e2 = (0,1)
+solve coupledCO2y(phi2CO2, v2) =
+    int2d(cellMesh)( aCO2coupled * (dx(phi2CO2)*dx(v2) + dy(phi2CO2)*dy(v2)) )
+  + int2d(cellMesh)( aCO2coupled * dy(v2) )
+  + int2d(cellMesh)( epsilon * phi2CO2 * v2 );
+
+phi2CO2 = phi2CO2 - int2d(cellMesh)(phi2CO2) / int2d(cellMesh)(1.0);
+cout << "  ||phi2_CO2||_L2 = " << sqrt(int2d(cellMesh)(phi2CO2^2)) << endl;
+cout << "  Done." << endl << endl;
+
+// Recover phase-specific correctors
+cellVh chi1CO2air   = phi1CO2;
+cellVh chi2CO2air   = phi2CO2;
+cellVh chi1CO2water = HenryConst * phi1CO2;
+cellVh chi2CO2water = HenryConst * phi2CO2;
+
+// ============================================================================
+// CELL PROBLEM 3: Calcium Hydroxide in Pore Water (independent)
+// ============================================================================
+cout << "Solving Cell Problem 3: CaOH2 in pore water..." << endl;
+
+cellVh chi1CaOH2water, v5;
+cellVh chi2CaOH2water, v6;
+
+// Direction e1
+solve cellProblem3X(chi1CaOH2water, v5) =
+    int2d(cellMesh)( aCaOH2water * (dx(chi1CaOH2water)*dx(v5) + dy(chi1CaOH2water)*dy(v5)) )
+  + int2d(cellMesh)( aCaOH2water * dx(v5) )
+  + int2d(cellMesh)( epsilon * chi1CaOH2water * v5 );
+
+chi1CaOH2water = chi1CaOH2water - int2d(cellMesh)(chi1CaOH2water) / int2d(cellMesh)(1.0);
+cout << "  ||chi1_CaOH2water||_L2 = " << sqrt(int2d(cellMesh)(chi1CaOH2water^2)) << endl;
+
+// Direction e2
+solve cellProblem3Y(chi2CaOH2water, v6) =
+    int2d(cellMesh)( aCaOH2water * (dx(chi2CaOH2water)*dx(v6) + dy(chi2CaOH2water)*dy(v6)) )
+  + int2d(cellMesh)( aCaOH2water * dy(v6) )
+  + int2d(cellMesh)( epsilon * chi2CaOH2water * v6 );
+
+chi2CaOH2water = chi2CaOH2water - int2d(cellMesh)(chi2CaOH2water) / int2d(cellMesh)(1.0);
+cout << "  ||chi2_CaOH2water||_L2 = " << sqrt(int2d(cellMesh)(chi2CaOH2water^2)) << endl;
+cout << "  Done." << endl << endl;
+
+// ============================================================================
+// COMPUTE HOMOGENIZED DIFFUSION TENSORS A*
+// ============================================================================
+// For the coupled CO2 problem, the effective flux (in terms of macroscopic
+// air concentration u) is:
+//   J_eff = A*_coupled * grad u
+// where
+//   A*_ij = (1/|Y|) int_Y a_tilde (delta_ij + d phi_i / d y_j) dy
+//         = A*_ij^{air} + A*_ij^{water}
+//
+// Air contribution:   (1/|Y|) int_{Y_air} a_air (delta_ij + d phi_i / d y_j)
+// Water contribution: (1/|Y|) int_{Y_water} H*a_water (delta_ij + d phi_i / d y_j)
+// ============================================================================
+cout << "============================================================" << endl;
+cout << "  HOMOGENIZED DIFFUSION TENSORS" << endl;
+cout << "============================================================" << endl;
+
+real cellArea = int2d(cellMesh)(1.0);
+
+// --- Air phase contribution to coupled CO2 tensor ---
+real A11CO2air = (1.0/cellArea) * int2d(cellMesh)( aCO2Air * isAir * (1.0 + dx(phi1CO2)) );
+real A12CO2air = (1.0/cellArea) * int2d(cellMesh)( aCO2Air * isAir * dy(phi1CO2) );
+real A21CO2air = (1.0/cellArea) * int2d(cellMesh)( aCO2Air * isAir * dx(phi2CO2) );
+real A22CO2air = (1.0/cellArea) * int2d(cellMesh)( aCO2Air * isAir * (1.0 + dy(phi2CO2)) );
+
+cout << endl << "  A* air contribution (CO2, coupled):" << endl;
+cout << "    [ " << A11CO2air << "   " << A12CO2air << " ]" << endl;
+cout << "    [ " << A21CO2air << "   " << A22CO2air << " ]" << endl;
+
+// --- Water phase contribution to coupled CO2 tensor ---
+real A11CO2water = (1.0/cellArea) * int2d(cellMesh)( HenryConst * aCO2Water * isWater * (1.0 + dx(phi1CO2)) );
+real A12CO2water = (1.0/cellArea) * int2d(cellMesh)( HenryConst * aCO2Water * isWater * dy(phi1CO2) );
+real A21CO2water = (1.0/cellArea) * int2d(cellMesh)( HenryConst * aCO2Water * isWater * dx(phi2CO2) );
+real A22CO2water = (1.0/cellArea) * int2d(cellMesh)( HenryConst * aCO2Water * isWater * (1.0 + dy(phi2CO2)) );
+
+cout << endl << "  A* water contribution (CO2, coupled):" << endl;
+cout << "    [ " << A11CO2water << "   " << A12CO2water << " ]" << endl;
+cout << "    [ " << A21CO2water << "   " << A22CO2water << " ]" << endl;
+
+// --- Total coupled CO2 effective tensor ---
+real A11CO2 = A11CO2air + A11CO2water;
+real A12CO2 = A12CO2air + A12CO2water;
+real A21CO2 = A21CO2air + A21CO2water;
+real A22CO2 = A22CO2air + A22CO2water;
+
+cout << endl << "  A* TOTAL (CO2, Henry-coupled):" << endl;
+cout << "    [ " << A11CO2 << "   " << A12CO2 << " ]" << endl;
+cout << "    [ " << A21CO2 << "   " << A22CO2 << " ]" << endl;
+cout << "    |A12-A21| = " << abs(A12CO2 - A21CO2)
+     << "  (symmetry check)" << endl;
+cout << "    det(A*)   = " << (A11CO2*A22CO2 - A12CO2*A21CO2)
+     << "  (positive definiteness)" << endl;
+
+// --- CaOH2 in water (independent) ---
+real A11CaOH2 = (1.0/cellArea) * int2d(cellMesh)( aCaOH2water * (1.0 + dx(chi1CaOH2water)) );
+real A12CaOH2 = (1.0/cellArea) * int2d(cellMesh)( aCaOH2water * dy(chi1CaOH2water) );
+real A21CaOH2 = (1.0/cellArea) * int2d(cellMesh)( aCaOH2water * dx(chi2CaOH2water) );
+real A22CaOH2 = (1.0/cellArea) * int2d(cellMesh)( aCaOH2water * (1.0 + dy(chi2CaOH2water)) );
+
+cout << endl << "  A* (CaOH2 in pore water, independent):" << endl;
+cout << "    [ " << A11CaOH2 << "   " << A12CaOH2 << " ]" << endl;
+cout << "    [ " << A21CaOH2 << "   " << A22CaOH2 << " ]" << endl;
+cout << "    |A12-A21| = " << abs(A12CaOH2 - A21CaOH2) << endl;
+
+cout << "============================================================" << endl << endl;
+
+// ============================================================================
+// POST-SOLVE VOLUME FRACTION VERIFICATION
+// ============================================================================
+real volFracSolid = int2d(cellMesh)(isSolid) / cellArea;
+real volFracWater = int2d(cellMesh)(isWater) / cellArea;
+real volFracAir   = int2d(cellMesh)(isAir)   / cellArea;
+
+cout << "  VOLUME FRACTIONS (post-solve):" << endl;
+cout << "    Solid: " << volFracSolid << " (target 0.68)" << endl;
+cout << "    Water: " << volFracWater << " (target 0.10)" << endl;
+cout << "    Air:   " << volFracAir   << " (target 0.22)" << endl;
+cout << "    Sum:   " << (volFracSolid + volFracWater + volFracAir) << endl;
+cout << endl;
+
+// ============================================================================
+// SAVE RESULTS (human-readable)
+// ============================================================================
+{
+  ofstream file("cell_results.txt");
+  file << "CELL PROBLEMS RESULTS - CONCRETE CARBONATION" << endl;
+  file << "==============================================" << endl;
+  file << "(Henry-coupled CO2 formulation)" << endl;
+  file << endl;
+
+  file << "VOLUME FRACTIONS:" << endl;
+  file << "  Solid: " << volFracSolid << " (target 0.68)" << endl;
+  file << "  Water: " << volFracWater << " (target 0.10)" << endl;
+  file << "  Air:   " << volFracAir   << " (target 0.22)" << endl;
+  file << endl;
+
+  file << "HENRY'S LAW CONSTANT: H = " << HenryConst << endl;
+  file << endl;
+
+  file << "A* CO2 air contribution:   ["
+       << A11CO2air << ", " << A12CO2air << "; "
+       << A21CO2air << ", " << A22CO2air << "]" << endl;
+  file << "A* CO2 water contribution: ["
+       << A11CO2water << ", " << A12CO2water << "; "
+       << A21CO2water << ", " << A22CO2water << "]" << endl;
+  file << "A* CO2 TOTAL (coupled):    ["
+       << A11CO2 << ", " << A12CO2 << "; "
+       << A21CO2 << ", " << A22CO2 << "]" << endl;
+  file << "A* CaOH2 (water, indep):   ["
+       << A11CaOH2 << ", " << A12CaOH2 << "; "
+       << A21CaOH2 << ", " << A22CaOH2 << "]" << endl;
+  file << endl;
+
+  file << "PARAMETERS:" << endl;
+  file << "  Rsolid      = " << Rsolid << endl;
+  file << "  Rwater      = " << Rwater << endl;
+  file << "  aCO2Air     = " << aCO2Air << endl;
+  file << "  aCO2Water   = " << aCO2Water << endl;
+  file << "  aCaOH2Water = " << aCaOH2Water << endl;
+  file << "  HenryConst  = " << HenryConst << endl;
+  file << "  epsilon     = " << epsilon << endl;
+}
+
+// Machine-readable CSV output
+{
+  ofstream csv("cell_results.csv");
+  csv << "tensor,A11,A12,A21,A22" << endl;
+  csv << "CO2_air_contribution,"
+      << A11CO2air << "," << A12CO2air << ","
+      << A21CO2air << "," << A22CO2air << endl;
+  csv << "CO2_water_contribution,"
+      << A11CO2water << "," << A12CO2water << ","
+      << A21CO2water << "," << A22CO2water << endl;
+  csv << "CO2_total_coupled,"
+      << A11CO2 << "," << A12CO2 << ","
+      << A21CO2 << "," << A22CO2 << endl;
+  csv << "CaOH2_water,"
+      << A11CaOH2 << "," << A12CaOH2 << ","
+      << A21CaOH2 << "," << A22CaOH2 << endl;
+}
+
+cout << "  Results saved to: cell_results.txt, cell_results.csv" << endl;
+cout << endl;
+
+// ============================================================================
+// VISUALIZATION
+// ============================================================================
+cout << "Generating visualization plots..." << endl;
+
+plot(cellMesh, wait=true, cmm="Cell Mesh", ps="plot_01_cell_mesh.eps");
+
+cellVh0 phaseMarker = 1.0*indSolid + 2.0*indWater + 3.0*indAir;
+plot(phaseMarker, fill=true, value=true, wait=true,
+     cmm="Phases: 1=Solid 2=Water 3=Air", ps="plot_02_phases.eps");
+
+// Coupled corrector (phi = chi_air)
+plot(phi1CO2, fill=true, value=true, wait=true,
+     cmm="phi1 CO2 (coupled corrector, e1)", ps="plot_03_phi1_CO2.eps");
+plot(phi2CO2, fill=true, value=true, wait=true,
+     cmm="phi2 CO2 (coupled corrector, e2)", ps="plot_04_phi2_CO2.eps");
+
+// Recovered water corrector (H * phi)
+plot(chi1CO2water, fill=true, value=true, wait=true,
+     cmm="chi1 CO2 water = H*phi1", ps="plot_05_chi1_CO2water.eps");
+plot(chi2CO2water, fill=true, value=true, wait=true,
+     cmm="chi2 CO2 water = H*phi2", ps="plot_06_chi2_CO2water.eps");
+
+// CaOH2 correctors
+plot(chi1CaOH2water, fill=true, value=true, wait=true,
+     cmm="chi1 CaOH2 water", ps="plot_07_chi1_CaOH2water.eps");
+plot(chi2CaOH2water, fill=true, value=true, wait=true,
+     cmm="chi2 CaOH2 water", ps="plot_08_chi2_CaOH2water.eps");
+
+cout << "  Generated 8 EPS plots." << endl;
+cout << endl;
+cout << "============================================================" << endl;
+cout << "  CELL PROBLEMS SOLVER COMPLETED" << endl;
+cout << "============================================================" << endl;
+
+// ============================================================================
+// End of cell_problems_solver.edp
+// ============================================================================
